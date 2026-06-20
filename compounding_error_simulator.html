@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Compounding Error Simulator — Why Supervised Learning Fails</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;900&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+:root{--bg:#0a0e1a;--card:#111827;--border:#1e293b;--accent:#6366f1;--danger:#ef4444;--success:#22c55e;--warn:#f59e0b;--text:#e2e8f0;--muted:#94a3b8;--glass:rgba(17,24,39,.7)}
+body{font-family:'Inter',sans-serif;background:var(--bg);color:var(--text);min-height:100vh;overflow-x:hidden}
+h1{font-size:1.8rem;font-weight:900;background:linear-gradient(135deg,#818cf8,#6366f1,#4f46e5);-webkit-background-clip:text;-webkit-text-fill-color:transparent;text-align:center;margin:1.2rem 0 .3rem}
+.subtitle{text-align:center;color:var(--muted);font-size:.85rem;margin-bottom:1rem}
+.layout{display:grid;grid-template-columns:1fr 320px;gap:1rem;padding:0 1.2rem 1.2rem;max-width:1280px;margin:0 auto}
+canvas{width:100%;border-radius:12px;border:1px solid var(--border);background:#0f1629}
+.panel{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:1.2rem;display:flex;flex-direction:column;gap:.8rem;max-height:85vh;overflow-y:auto}
+.panel h2{font-size:1rem;font-weight:700;color:#818cf8;display:flex;align-items:center;gap:.5rem}
+.panel h2::before{content:'';width:4px;height:16px;background:var(--accent);border-radius:2px}
+.controls{display:flex;flex-direction:column;gap:.6rem}
+label{font-size:.75rem;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.05em}
+input[type=range]{-webkit-appearance:none;width:100%;height:6px;border-radius:3px;background:#1e293b;outline:none}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;border-radius:50%;background:var(--accent);cursor:pointer}
+.val{font-family:'JetBrains Mono',monospace;color:var(--accent);font-size:.8rem;float:right}
+.btn{padding:.6rem 1rem;border:none;border-radius:8px;font-family:'Inter',sans-serif;font-weight:700;font-size:.8rem;cursor:pointer;transition:all .2s}
+.btn-primary{background:linear-gradient(135deg,#6366f1,#4f46e5);color:#fff}
+.btn-primary:hover{transform:translateY(-1px);box-shadow:0 4px 15px rgba(99,102,241,.4)}
+.btn-danger{background:linear-gradient(135deg,#ef4444,#dc2626);color:#fff}
+.btn-danger:hover{transform:translateY(-1px);box-shadow:0 4px 15px rgba(239,68,68,.4)}
+.btn-row{display:flex;gap:.5rem}
+.btn-row .btn{flex:1}
+.metric{background:rgba(30,41,59,.5);border-radius:8px;padding:.6rem .8rem;display:flex;justify-content:space-between;align-items:center}
+.metric-label{font-size:.7rem;color:var(--muted);text-transform:uppercase}
+.metric-val{font-family:'JetBrains Mono',monospace;font-size:1rem;font-weight:700}
+.status-badge{display:inline-block;padding:.2rem .6rem;border-radius:99px;font-size:.65rem;font-weight:700;text-transform:uppercase}
+.status-ok{background:rgba(34,197,94,.15);color:var(--success)}
+.status-warn{background:rgba(245,158,11,.15);color:var(--warn)}
+.status-crash{background:rgba(239,68,68,.15);color:var(--danger)}
+.log{background:#0a0e1a;border-radius:8px;padding:.6rem;max-height:180px;overflow-y:auto;font-family:'JetBrains Mono',monospace;font-size:.65rem;line-height:1.6;color:var(--muted);border:1px solid var(--border)}
+.log .step{color:var(--text)}.log .err{color:var(--danger)}.log .ok{color:var(--success)}.log .warn{color:var(--warn)}
+.legend{display:flex;flex-wrap:wrap;gap:.5rem;font-size:.65rem;color:var(--muted)}
+.legend span{display:flex;align-items:center;gap:.3rem}
+.legend .dot{width:8px;height:8px;border-radius:50%;display:inline-block}
+@media(max-width:900px){.layout{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<h1>🚗 Why Supervised Learning Fails</h1>
+<p class="subtitle">The Compounding Error Problem — Interactive Simulator</p>
+<div class="layout">
+<canvas id="sim"></canvas>
+<div class="panel">
+<h2>Controls</h2>
+<div class="controls">
+<div><label>Initial Error (°) <span class="val" id="errVal">1.0</span></label>
+<input type="range" id="initErr" min="0.1" max="5" step="0.1" value="1"></div>
+<div><label>Error Growth Rate <span class="val" id="growVal">1.15</span></label>
+<input type="range" id="growRate" min="1.0" max="1.5" step="0.01" value="1.15"></div>
+<div><label>Speed <span class="val" id="spdVal">3</span></label>
+<input type="range" id="speed" min="1" max="8" step="1" value="3"></div>
+</div>
+<div class="btn-row">
+<button class="btn btn-primary" id="startBtn">▶ Start AI</button>
+<button class="btn btn-danger" id="resetBtn">↺ Reset</button>
+</div>
+<h2>Telemetry</h2>
+<div class="metric"><span class="metric-label">Time Step</span><span class="metric-val" id="mStep">0</span></div>
+<div class="metric"><span class="metric-label">Steering Angle</span><span class="metric-val" id="mAngle">0.0°</span></div>
+<div class="metric"><span class="metric-label">Lane Offset</span><span class="metric-val" id="mOffset">0.0 m</span></div>
+<div class="metric"><span class="metric-label">Status</span><span class="metric-val" id="mStatus"><span class="status-badge status-ok">Centered</span></span></div>
+<h2>Event Log</h2>
+<div class="log" id="log"></div>
+<h2>Legend</h2>
+<div class="legend">
+<span><span class="dot" style="background:#22c55e"></span> Training Data Zone</span>
+<span><span class="dot" style="background:#f59e0b"></span> Unknown Territory</span>
+<span><span class="dot" style="background:#ef4444"></span> Crash Zone</span>
+<span><span class="dot" style="background:#6366f1"></span> AI Path</span>
+<span><span class="dot" style="background:rgba(99,102,241,.25)"></span> Ideal Path</span>
+</div>
+</div>
+</div>
+<script>
+const C=document.getElementById('sim'),X=C.getContext('2d');
+const $=id=>document.getElementById(id);
+let W,H,dpr;
+function resize(){
+  dpr=window.devicePixelRatio||1;
+  const r=C.getBoundingClientRect();
+  W=r.width;H=r.height;
+  C.width=W*dpr;C.height=H*dpr;
+  X.setTransform(dpr,0,0,dpr,0,0);
+}
+window.addEventListener('resize',resize);
+
+// State
+let running=false,crashed=false,step=0,steerAngle=0,carX=0,carY=0,carAngle=0;
+let trail=[],animId=null,frameCount=0;
+const roadW=()=>W*.32, laneW=()=>roadW()/2;
+const centerX=()=>W/2, roadTop=30, carSize=()=>Math.min(28,W*.04);
+
+// Sliders
+$('initErr').oninput=function(){$('errVal').textContent=parseFloat(this.value).toFixed(1)};
+$('growRate').oninput=function(){$('growVal').textContent=parseFloat(this.value).toFixed(2)};
+$('speed').oninput=function(){$('spdVal').textContent=this.value};
+
+function log(msg,cls=''){
+  const d=$('log');
+  d.innerHTML+=`<div class="${cls}">${msg}</div>`;
+  d.scrollTop=d.scrollHeight;
+}
+
+function resetSim(){
+  running=false;crashed=false;step=0;steerAngle=0;
+  carX=centerX();carY=H-80;carAngle=0;trail=[];frameCount=0;
+  $('mStep').textContent='0';$('mAngle').textContent='0.0°';
+  $('mOffset').textContent='0.0 m';
+  $('mStatus').innerHTML='<span class="status-badge status-ok">Centered</span>';
+  $('log').innerHTML='';$('startBtn').textContent='▶ Start AI';
+  log('System ready. Car centered on road.','ok');
+  log('Human dataset: car always at center, steering = 0°','step');
+  if(animId)cancelAnimationFrame(animId);
+  draw();
+}
+
+function startSim(){
+  if(crashed){resetSim();return}
+  if(running){running=false;$('startBtn').textContent='▶ Start AI';return}
+  running=true;$('startBtn').textContent='⏸ Pause';
+  log('── AI takes control ──','step');
+  loop();
+}
+
+function aiStep(){
+  step++;
+  const initErr=parseFloat($('initErr').value);
+  const grow=parseFloat($('growRate').value);
+  // Error compounds exponentially
+  steerAngle=initErr*Math.pow(grow,step-1)*(Math.random()>.3?1:0.8);
+  // Bias: once off-center the AI doesn't know how to correct — it keeps going wrong direction
+  const offsetFromCenter=carX-centerX();
+  // The further off-center, the MORE confused the AI gets (covariate shift)
+  const confusionFactor=Math.abs(offsetFromCenter)/(roadW()/2)*2;
+  steerAngle+=confusionFactor*initErr;
+
+  const rad=steerAngle*Math.PI/180;
+  const moveSpeed=2;
+  carX+=Math.sin(rad)*moveSpeed*3;
+  carAngle=steerAngle*0.6;
+
+  trail.push({x:carX,y:carY,step:step,angle:steerAngle});
+
+  // Scroll trail up to simulate forward motion
+  const scrollAmt=3;
+  carY-=0;// car stays, road scrolls conceptually
+  trail.forEach(t=>t.y+=scrollAmt);
+  // Remove old trail points
+  trail=trail.filter(t=>t.y<H+20);
+
+  // Update metrics
+  const offset=Math.abs(carX-centerX());
+  const offsetMeters=(offset/roadW()*6).toFixed(1);
+  $('mStep').textContent=step;
+  $('mAngle').textContent=steerAngle.toFixed(1)+'°';
+  $('mOffset').textContent=offsetMeters+' m';
+
+  const halfRoad=roadW()/2;
+  if(offset<halfRoad*0.3){
+    $('mStatus').innerHTML='<span class="status-badge status-ok">Centered</span>';
+  } else if(offset<halfRoad*0.7){
+    $('mStatus').innerHTML='<span class="status-badge status-warn">Drifting</span>';
+    if(step<=3)log(`Step ${step}: Steering ${steerAngle.toFixed(1)}° — drifting off-center!`,'warn');
+  } else if(offset<halfRoad){
+    $('mStatus').innerHTML='<span class="status-badge status-warn">⚠ DANGER</span>';
+    log(`Step ${step}: Offset ${offsetMeters}m — NEVER SEEN IN TRAINING DATA!`,'err');
+  }
+
+  if(offset>=halfRoad){
+    crashed=true;running=false;
+    $('mStatus').innerHTML='<span class="status-badge status-crash">💥 CRASHED</span>';
+    $('startBtn').textContent='↺ Restart';
+    log(`Step ${step}: 💥 CRASHED into ${carX>centerX()?'right':'left'} ditch!`,'err');
+    log(`Final steering: ${steerAngle.toFixed(1)}° | Offset: ${offsetMeters}m`,'err');
+    log('','');
+    log('─── WHY THIS HAPPENED ───','step');
+    log('The AI was trained ONLY on centered images.','warn');
+    log('Once it drifted, it saw data NEVER in training.','warn');
+    log('Each error COMPOUNDED the next — covariate shift.','err');
+    return;
+  }
+
+  if(step<=5){
+    const msgs=[
+      '',
+      `Step 1: AI makes tiny statistical error: ${steerAngle.toFixed(1)}° instead of 0°`,
+      `Step 2: Car drifts. Camera sees OFF-CENTER image — NOT in training data!`,
+      `Step 3: AI has NO training for this view. Guesses wrong again.`,
+      `Step 4: Error compounds. Steering = ${steerAngle.toFixed(1)}°`,
+      `Step 5: Spiraling out of control...`
+    ];
+    log(msgs[step],step<=1?'step':step<=2?'warn':'err');
+  }
+}
+
+function draw(){
+  X.clearRect(0,0,W,H);
+
+  // Background gradient
+  const bg=X.createLinearGradient(0,0,0,H);
+  bg.addColorStop(0,'#0a1628');bg.addColorStop(1,'#0f1629');
+  X.fillStyle=bg;X.fillRect(0,0,W,H);
+
+  const cx=centerX(),rw=roadW(),hw=rw/2;
+
+  // Road
+  X.fillStyle='#1a1f2e';
+  X.fillRect(cx-hw,0,rw,H);
+
+  // Road edge lines
+  X.strokeStyle='#334155';X.lineWidth=2;X.setLineDash([]);
+  X.beginPath();X.moveTo(cx-hw,0);X.lineTo(cx-hw,H);X.stroke();
+  X.beginPath();X.moveTo(cx+hw,0);X.lineTo(cx+hw,H);X.stroke();
+
+  // Center dashed line
+  X.strokeStyle='#475569';X.lineWidth=1.5;X.setLineDash([12,8]);
+  X.beginPath();X.moveTo(cx,0);X.lineTo(cx,H);X.stroke();
+  X.setLineDash([]);
+
+  // Training data zone (green glow near center)
+  const safeW=hw*0.3;
+  const grd=X.createLinearGradient(cx-safeW,0,cx+safeW,0);
+  grd.addColorStop(0,'rgba(34,197,94,0)');
+  grd.addColorStop(0.3,'rgba(34,197,94,0.04)');
+  grd.addColorStop(0.5,'rgba(34,197,94,0.06)');
+  grd.addColorStop(0.7,'rgba(34,197,94,0.04)');
+  grd.addColorStop(1,'rgba(34,197,94,0)');
+  X.fillStyle=grd;X.fillRect(cx-safeW,0,safeW*2,H);
+
+  // Warning zones
+  const warnZone=hw*0.7;
+  // Left warning
+  X.fillStyle='rgba(245,158,11,0.04)';
+  X.fillRect(cx-hw,0,hw-warnZone+hw*0.3,H);
+  // Right warning
+  X.fillRect(cx+warnZone-hw*0.3+safeW,0,hw-warnZone+hw*0.3,H);
+
+  // Danger zones (edges)
+  X.fillStyle='rgba(239,68,68,0.06)';
+  X.fillRect(cx-hw,0,hw*0.15,H);
+  X.fillRect(cx+hw-hw*0.15,0,hw*0.15,H);
+
+  // Ditch hatching
+  for(let i=0;i<H;i+=20){
+    X.strokeStyle='rgba(239,68,68,0.15)';X.lineWidth=1;
+    X.beginPath();X.moveTo(cx-hw-5,i);X.lineTo(cx-hw-25,i+15);X.stroke();
+    X.beginPath();X.moveTo(cx+hw+5,i);X.lineTo(cx+hw+25,i+15);X.stroke();
+  }
+
+  // Ideal path (ghost line)
+  X.strokeStyle='rgba(99,102,241,0.15)';X.lineWidth=2;X.setLineDash([6,4]);
+  X.beginPath();X.moveTo(cx,0);X.lineTo(cx,H);X.stroke();
+  X.setLineDash([]);
+
+  // Trail
+  for(let i=1;i<trail.length;i++){
+    const t=trail[i],p=trail[i-1];
+    const offset=Math.abs(t.x-cx)/hw;
+    let r,g,b;
+    if(offset<0.3){r=99;g=102;b=241}
+    else if(offset<0.7){r=245;g=158;b=11}
+    else{r=239;g=68;b=68}
+    const alpha=Math.max(0.2,1-(H-t.y)/H);
+    X.strokeStyle=`rgba(${r},${g},${b},${alpha})`;
+    X.lineWidth=3;
+    X.beginPath();X.moveTo(p.x,p.y);X.lineTo(t.x,t.y);X.stroke();
+    // Glow
+    X.strokeStyle=`rgba(${r},${g},${b},${alpha*0.3})`;
+    X.lineWidth=8;
+    X.beginPath();X.moveTo(p.x,p.y);X.lineTo(t.x,t.y);X.stroke();
+  }
+
+  // Car
+  const cs=carSize();
+  X.save();
+  X.translate(carX,carY);
+  X.rotate(carAngle*Math.PI/180);
+
+  // Car shadow
+  X.fillStyle='rgba(0,0,0,0.3)';
+  roundRect(X,3,-cs+3,cs*1.2,cs*2.2,4);X.fill();
+
+  // Car body
+  const carGrad=X.createLinearGradient(0,-cs,0,cs);
+  if(!crashed){
+    carGrad.addColorStop(0,'#818cf8');carGrad.addColorStop(1,'#4f46e5');
+  }else{
+    carGrad.addColorStop(0,'#ef4444');carGrad.addColorStop(1,'#991b1b');
+  }
+  X.fillStyle=carGrad;
+  roundRect(X,-cs*.6,-cs,cs*1.2,cs*2,4);X.fill();
+
+  // Windshield
+  X.fillStyle='rgba(0,0,0,0.3)';
+  roundRect(X,-cs*.4,-cs*.7,cs*.8,cs*.5,2);X.fill();
+
+  // Headlights
+  X.fillStyle=crashed?'#fca5a5':'#fbbf24';
+  X.fillRect(-cs*.5,-cs,cs*.2,cs*.15);
+  X.fillRect(cs*.3,-cs,cs*.2,cs*.15);
+
+  X.restore();
+
+  // Crash effect
+  if(crashed){
+    const pulse=Math.sin(Date.now()/100)*0.3+0.5;
+    X.fillStyle=`rgba(239,68,68,${pulse*0.15})`;
+    X.fillRect(0,0,W,H);
+    X.font='900 32px Inter';X.fillStyle=`rgba(239,68,68,${pulse*0.5+0.5})`;
+    X.textAlign='center';
+    X.fillText('💥 CRASHED — COVARIATE SHIFT',cx,H/2-40);
+    X.font='600 14px Inter';X.fillStyle='rgba(245,158,11,0.9)';
+    X.fillText('The AI encountered data it was NEVER trained on.',cx,H/2);
+    X.fillText('Each small error compounded into catastrophic failure.',cx,H/2+22);
+  }
+
+  // Zone labels (top)
+  X.font='600 9px Inter';X.textAlign='center';
+  X.fillStyle='rgba(34,197,94,0.5)';X.fillText('TRAINING DATA ZONE',cx,18);
+  X.fillStyle='rgba(245,158,11,0.4)';X.fillText('UNKNOWN',cx-hw*0.55,18);X.fillText('UNKNOWN',cx+hw*0.55,18);
+  X.fillStyle='rgba(239,68,68,0.4)';X.fillText('DITCH',cx-hw-15,18);X.fillText('DITCH',cx+hw+15,18);
+
+  // Step indicator
+  if(step>0 && !crashed){
+    X.font='700 11px JetBrains Mono';X.textAlign='left';
+    X.fillStyle='rgba(226,232,240,0.7)';
+    X.fillText(`Step ${step}  |  Steering: ${steerAngle.toFixed(1)}°`,12,H-12);
+  }
+}
+
+function roundRect(ctx,x,y,w,h,r){
+  ctx.beginPath();ctx.moveTo(x+r,y);ctx.lineTo(x+w-r,y);
+  ctx.quadraticCurveTo(x+w,y,x+w,y+r);ctx.lineTo(x+w,y+h-r);
+  ctx.quadraticCurveTo(x+w,y+h,x+w-r,y+h);ctx.lineTo(x+r,y+h);
+  ctx.quadraticCurveTo(x,y+h,x,y+h-r);ctx.lineTo(x,y+r);
+  ctx.quadraticCurveTo(x,y,x+r,y);ctx.closePath();
+}
+
+let lastStepTime=0;
+function loop(){
+  if(!running)return;
+  animId=requestAnimationFrame(loop);
+  frameCount++;
+  const spd=parseInt($('speed').value);
+  const interval=Math.max(8,30-spd*3);
+  if(frameCount%interval===0){
+    aiStep();
+    if(crashed)return;
+  }
+  draw();
+}
+
+$('startBtn').onclick=startSim;
+$('resetBtn').onclick=resetSim;
+
+// Init
+window.addEventListener('load',()=>{resize();resetSim()});
+window.addEventListener('resize',()=>{resize();draw()});
+</script>
+</body>
+</html>
